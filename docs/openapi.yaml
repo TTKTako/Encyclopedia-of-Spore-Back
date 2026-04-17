@@ -1,0 +1,493 @@
+openapi: 3.0.3
+
+info:
+  title: Joe H.'s Encyclopedia of Spore — API
+  description: |
+    REST API for the **Spore Encyclopedia** — a wiki-style database of mushrooms,
+    spores, and fungi. Supports full CRUD on spore entries, safety-level filtering,
+    free-text search, and a logistic-growth spread calculator.
+  version: 1.0.0
+  contact:
+    name: Joe H.
+
+servers:
+  - url: http://localhost:3001
+    description: Local / Docker development server
+
+tags:
+  - name: Spores
+    description: Core spore/mushroom encyclopedia operations
+  - name: Calculator
+    description: Predictive spread analysis (no database required)
+
+# ── Reusable components ────────────────────────────────────────────────────────
+components:
+  schemas:
+
+    SafetyLevel:
+      type: string
+      enum: [Edible, Inedible, Toxic, Lethal]
+      example: Edible
+
+    SporeEntry:
+      type: object
+      properties:
+        scientificName:
+          type: string
+          example: Agaricus bisporus
+        commonName:
+          type: string
+          example: Button Mushroom
+        taxonomy:
+          type: string
+          example: Agaricaceae
+        sporeType:
+          type: string
+          example: Basidiospore
+        safetyLevel:
+          $ref: '#/components/schemas/SafetyLevel'
+
+    SporeDetails:
+      type: object
+      properties:
+        dispersalMethod:
+          type: string
+          example: Wind
+        germinationRequirements:
+          type: string
+          example: "Compost-rich substrate, 18-22 degrees C, high humidity"
+        growthRate:
+          type: number
+          format: float
+          example: 1.2
+
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+          example: Spore not found in database.
+
+    SuccessMessage:
+      type: object
+      properties:
+        message:
+          type: string
+          example: "Success: Entry added completely."
+
+# ── Paths ──────────────────────────────────────────────────────────────────────
+paths:
+
+  # ── GET all spores (paginated) ───────────────────────────────────────────────
+  /api/spores:
+    get:
+      tags: [Spores]
+      summary: Get all spores
+      description: Returns a paginated list of all spore/mushroom entries.
+      operationId: getAllSpores
+      parameters:
+        - in: query
+          name: page
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+          description: Page number (1-based).
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+          description: Number of results per page (max 100).
+      responses:
+        '200':
+          description: Paginated spore list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total:
+                    type: integer
+                    example: 12
+                  page:
+                    type: integer
+                    example: 1
+                  limit:
+                    type: integer
+                    example: 20
+                  spores:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SporeEntry'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+    post:
+      tags: [Spores]
+      summary: Add a new spore entry
+      description: Adds a new mushroom/spore record to the encyclopedia database.
+      operationId: addSpore
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scientificName, commonName, safetyLevel]
+              properties:
+                scientificName:
+                  type: string
+                  example: Cantharellus cibarius
+                commonName:
+                  type: string
+                  example: Chanterelle
+                taxonomy:
+                  type: string
+                  example: Cantharellaceae
+                sporeType:
+                  type: string
+                  example: Basidiospore
+                safetyLevel:
+                  $ref: '#/components/schemas/SafetyLevel'
+      responses:
+        '201':
+          description: Entry created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessMessage'
+        '400':
+          description: Missing required fields or invalid safetyLevel
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Spore already exists
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # ── Search ───────────────────────────────────────────────────────────────────
+  /api/spores/search:
+    get:
+      tags: [Spores]
+      summary: Search spores
+      description: Case-insensitive substring search across scientificName and commonName.
+      operationId: searchSpores
+      parameters:
+        - in: query
+          name: q
+          required: true
+          schema:
+            type: string
+            example: amanita
+          description: Search term (partial match on scientific or common name).
+      responses:
+        '200':
+          description: Matching spore entries
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  results:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SporeEntry'
+        '400':
+          description: Query parameter "q" missing
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # ── Filter by safety level ────────────────────────────────────────────────────
+  /api/spores/filter/safety/{safetyLevel}:
+    get:
+      tags: [Spores]
+      summary: Filter spores by safety level
+      description: Returns all spores that match the given safety classification.
+      operationId: getSporesBySafety
+      parameters:
+        - in: path
+          name: safetyLevel
+          required: true
+          schema:
+            $ref: '#/components/schemas/SafetyLevel'
+      responses:
+        '200':
+          description: Filtered spore list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  safetyLevel:
+                    $ref: '#/components/schemas/SafetyLevel'
+                  count:
+                    type: integer
+                    example: 5
+                  spores:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SporeEntry'
+        '400':
+          description: Invalid safety level
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # ── Single spore by scientific name ──────────────────────────────────────────
+  /api/spores/{scientificName}:
+    get:
+      tags: [Spores]
+      summary: Find a spore by scientific name
+      description: Returns the core profile of a single spore/mushroom entry.
+      operationId: findSpore
+      parameters:
+        - in: path
+          name: scientificName
+          required: true
+          schema:
+            type: string
+            example: Amanita phalloides
+          description: Scientific (Latin) name of the species (case-insensitive).
+      responses:
+        '200':
+          description: Spore profile found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SporeEntry'
+        '400':
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Spore not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+    put:
+      tags: [Spores]
+      summary: Update a spore entry
+      description: Partially updates a spore's core fields and/or its detail fields. Only provided fields are updated.
+      operationId: updateSpore
+      parameters:
+        - in: path
+          name: scientificName
+          required: true
+          schema:
+            type: string
+            example: Agaricus bisporus
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                commonName:
+                  type: string
+                taxonomy:
+                  type: string
+                sporeType:
+                  type: string
+                safetyLevel:
+                  $ref: '#/components/schemas/SafetyLevel'
+                dispersalMethod:
+                  type: string
+                germinationRequirements:
+                  type: string
+                growthRate:
+                  type: number
+                  format: float
+      responses:
+        '200':
+          description: Entry updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessMessage'
+        '400':
+          description: Invalid safetyLevel
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Spore not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+    delete:
+      tags: [Spores]
+      summary: Remove a spore entry
+      description: Permanently deletes a spore record and its associated details.
+      operationId: removeSpore
+      parameters:
+        - in: path
+          name: scientificName
+          required: true
+          schema:
+            type: string
+            example: Amanita phalloides
+      responses:
+        '200':
+          description: Entry removed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessMessage'
+        '404':
+          description: Spore not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # ── Spore details ─────────────────────────────────────────────────────────────
+  /api/spores/{scientificName}/details:
+    get:
+      tags: [Spores]
+      summary: Get extended spore details
+      description: Returns dispersal method, germination requirements, and growth rate.
+      operationId: getSporeDetails
+      parameters:
+        - in: path
+          name: scientificName
+          required: true
+          schema:
+            type: string
+            example: Boletus edulis
+      responses:
+        '200':
+          description: Spore details found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SporeDetails'
+        '404':
+          description: Details not found for this species
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # ── Spread calculator ─────────────────────────────────────────────────────────
+  /api/spores/calculate/spread:
+    post:
+      tags: [Calculator]
+      summary: Calculate spore spread
+      description: |
+        Computes the predicted spore population at a given time using the
+        **logistic growth model**:
+
+        P(t) = (K * P0 * e^(rt)) / (K + P0 * (e^(rt) - 1))
+
+        Where `r = baseGrowthRate * envMultiplier`.
+      operationId: calculateSpread
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [timeInterval, baseGrowthRate, carryingCapacity, envMultiplier, initialPopulation]
+              properties:
+                timeInterval:
+                  type: number
+                  description: Time elapsed (t). Must be >= 0.
+                  example: 10
+                baseGrowthRate:
+                  type: number
+                  description: Intrinsic growth rate of the species (r before env adjustment).
+                  example: 0.85
+                carryingCapacity:
+                  type: number
+                  description: Maximum sustainable population (K). Must be > 0.
+                  example: 10000
+                envMultiplier:
+                  type: number
+                  description: Environmental modifier (e.g. 0.5 = poor conditions, 1.0 = ideal, 1.2 = optimal).
+                  example: 1.0
+                initialPopulation:
+                  type: number
+                  description: Starting population count (P0). Must be >= 0.
+                  example: 100
+      responses:
+        '200':
+          description: Calculated population at time t
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  finalPopulation:
+                    type: integer
+                    description: Predicted population count (floored to whole number).
+                    example: 4721
+        '400':
+          description: Missing or invalid input parameters
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
